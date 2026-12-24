@@ -1,0 +1,31 @@
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Caché de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Datos pesados (para no subir el CSV de Kaggle a GitHub)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Modelos entrenados (descomenta si el .joblib pesa mucho o prefieres no subirlo)
+# models/*.joblib
+# models/*.pkl
+
+# Variables de entorno / secretos
+.env
+
+# VS Code y sistema operativo
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Notebooks (si usas alguno para probar)
+.ipynb_checkpoints/
