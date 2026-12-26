@@ -1,0 +1,15 @@
+=== Regresion_Logistica ===
+CV Media (5 folds): 0.7822 (+/- 0.0664)
+Accuracy: 0.7496 (74.96%)
+ROC-AUC: 0.8440
+Matriz de confusión:
+[[9298 3377]
+ [1000 3805]]
+
+=== Random_Forest ===
+CV Media (5 folds): 0.7887 (+/- 0.0678)
+Accuracy: 0.7479 (74.79%)
+ROC-AUC: 0.8440
+Matriz de confusión:
+[[12672     3]
+ [ 4404   401]]

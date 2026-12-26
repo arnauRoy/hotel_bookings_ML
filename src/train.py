@@ -1,7 +1,22 @@
 import numpy as np
 import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score
+from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.metrics import roc_auc_score
+from pathlib import Path
 
 URL="data/raw/hotel_bookings.csv"
+VERSION=1
+RANDOM_STATE=42
+ruta_reporte=Path(f"reports/report_v{VERSION}.md")
+ruta_reporte.parent.mkdir(parents=True, exist_ok=True)
 
 df=pd.read_csv(URL)
 
@@ -12,19 +27,99 @@ print("\nTipos de columnas")
 print(df.info())
 print("\nDuplicados")
 print(df.duplicated().sum())
+print("Proportion of cancellations: ")
+print(df["is_canceled"].value_counts(normalize=True))
 print(df)
 
+#Borrado de duplicados
+df=df.drop_duplicates()
+
 #Feature engineering
-df["Total_guests"]=df["adults"]+ df["children"]+df["babies"]
+df["Total_guests"]=df["adults"].fillna(0)+ df["children"].fillna(0)+df["babies"].fillna(0)
+df["Previous_applience_for_room"]=df["previous_cancellations"].fillna(0)+df["previous_bookings_not_canceled"].fillna(0)
 
 #Columnas a incluir como datos
-cols_numericas=["lead_time","arrival_date_year","arrival_date_week_number",
-                "arrival_date_day_of_month","stays_in_weekend_nights",""
+cols_numericas=["lead_time",
+                "arrival_date_day_of_month","stays_in_weekend_nights",
                 "stays_in_week_nights","adults","children","babies",
                 "is_repeated_guest","previous_cancellations","previous_bookings_not_canceled",
-                "booking_changes","agent","company","days_in_waiting_list","adr",
-                "required_car_parking_spaces","total_of_special_requests"]
+                "booking_changes","days_in_waiting_list","adr",
+                "required_car_parking_spaces","total_of_special_requests","Total_guests",
+                "Previous_applience_for_room"]
 
 cols_categoricas=["hotel","arrival_date_month","meal","country","market_segment",
                   "distribution_channel","reserved_room_type","assigned_room_type",
                   "deposit_type","customer_type"]
+
+y=df["is_canceled"]
+X=df[cols_numericas+cols_categoricas]
+print(y.value_counts(normalize=True))
+#Train split
+#usamos stratify=y por la clasificacion binaria yes or no, i por el desbalanceo de datos
+train_X,test_X,train_y,test_y=train_test_split(X,y,test_size=0.2,random_state=RANDOM_STATE, stratify=y)
+
+#Imputer rellena nulos con la mediana
+#Scaler standariza los valores para que esten en el mismo rango
+pipe_numerico=Pipeline([
+    ("imputer",SimpleImputer(strategy="median")),
+    ("scaler",StandardScaler())
+])
+
+#Imputer rellena nulos con lo mas frequente
+#oneHotEncoder crea columnas binarias separadas para identificar el texto con un numero
+pipe_categorico=Pipeline([
+    ("imputer",SimpleImputer(strategy="most_frequent")),
+    ("onehot",OneHotEncoder(handle_unknown="ignore"))
+])
+
+#juntamos todo el procesado
+pre_procesado=ColumnTransformer([
+    ("num",pipe_numerico,cols_numericas),
+    ("cat",pipe_categorico,cols_categoricas)
+])
+
+modelos={
+    "Regresion_Logistica": LogisticRegression(random_state=RANDOM_STATE, class_weight="balanced", max_iter=1000),
+    "Random_Forest":RandomForestClassifier(n_estimators=100,random_state=RANDOM_STATE,max_depth=8, n_jobs=-1,class_weight="balanced")
+}
+
+reporte=[]
+
+for nombre,algoritmo in modelos.items():
+
+    #Procesado y algoritmos
+    pipeline=Pipeline([
+        ("prep",pre_procesado),
+        ("modelo", algoritmo)
+    ])
+
+    #Predicciones
+    scores=cross_val_score(pipeline,train_X,train_y, cv=5, scoring="roc_auc", n_jobs=-1)
+
+    pipeline.fit(train_X,train_y)
+
+    y_pred=pipeline.predict(test_X)
+
+    y_score=pipeline.predict_proba(test_X)[:,1]
+
+    auc=roc_auc_score(test_y,y_score)
+
+    acc=accuracy_score(test_y,y_pred)
+
+    c_matrix=confusion_matrix(test_y,y_pred)
+
+
+    reporte.append(
+        f"\n## {nombre}\n\n"
+        f"- **CV Media (5 folds):** {scores.mean():.4f} (+/- {scores.std():.4f})\n"
+        f"- **Accuracy:** {acc:.4f} ({acc * 100:.2f}%)\n"
+        f"- **ROC-AUC:** {auc:.4f}\n\n"
+        f"**Matriz de confusión:**\n\n"
+        f"| Real \\ Predicho | 0 | 1 |\n"
+        f"| :---: | :---: | :---: |\n"
+        f"| **0** | {c_matrix[0, 0]} | {c_matrix[0, 1]} |\n"
+        f"| **1** | {c_matrix[1, 0]} | {c_matrix[1, 1]} |\n"
+    )
+
+texto = "\n".join(reporte).lstrip("\n")
+ruta_reporte.write_text(texto,encoding="utf-8")
