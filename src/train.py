@@ -11,15 +11,16 @@ from sklearn.model_selection import cross_val_score
 from sklearn.metrics import accuracy_score, confusion_matrix
 from sklearn.metrics import roc_auc_score
 from pathlib import Path
+import optuna
 from xgboost import XGBClassifier
 
 URL="data/raw/hotel_bookings.csv"
-VERSION=2
+VERSION=3
 #Random forest and XGBClassifier
 RANDOM_STATE=42
 N_ESTIMATORS=200
 MAX_DEPTH=8
-CHANGES="Uso de scale_pos_weight en XGBoost"
+CHANGES="Optimizacion de XGBClassifier con optuna"
 
 ruta_reporte=Path(f"reports/report_v{VERSION}.md")
 ruta_reporte.parent.mkdir(parents=True, exist_ok=True)
@@ -135,8 +136,93 @@ for nombre,algoritmo in modelos.items():
         f"| :---: | :---: | :---: |\n"
         f"| **0** | {c_matrix[0, 0]} | {c_matrix[0, 1]} |\n"
         f"| **1** | {c_matrix[1, 0]} | {c_matrix[1, 1]} |\n\n"
-        f"Cambios respecto al anterior: {CHANGES}\n"
     )
+
+#--------------Optimizacion del modelo con optuna--------------
+def objective(trial):
+    # 1. Optuna elige un valor para cada hiperparámetro dentro de un rango
+    params = {
+        "n_estimators": trial.suggest_int("n_estimators", 100, 600),
+        "max_depth": trial.suggest_int("max_depth", 3, 10),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+        "subsample": trial.suggest_float("subsample", 0.6, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+        "random_state": RANDOM_STATE,
+        "scale_pos_weight": trial.suggest_float("scale_pos_weight", 1.0, scale_pos_weight),
+        "n_jobs": 1,
+    }
+
+    pipeline = Pipeline([
+        ("prep", pre_procesado),
+        ("modelo", XGBClassifier(**params))
+    ])
+
+    scores = cross_val_score(
+        pipeline, train_X, train_y,
+        cv=3, # 3 folds para que sea rápido mientras busca
+        scoring="roc_auc",
+        n_jobs=-1
+    )
+    
+
+    return scores.mean()
+
+
+#direction maximize porque queremos el valor mas alto de roc_auc
+study = optuna.create_study(
+    direction="maximize",
+    sampler=optuna.samplers.TPESampler(seed=RANDOM_STATE)
+    )
+
+# Arranca la búsqueda (30 intentos)
+study.optimize(objective, n_trials=30)
+
+print("\nMejor ROC_AUC en optuna:", study.best_value)
+print("Mejores hiperparámetros:", study.best_params)
+
+
+#Recuperamos los valores y volvemos a calcular el modelo con los mejores parametros
+mejor_pipeline = Pipeline([
+    ("prep", pre_procesado),
+    ("XGBClassifier - Optimize", XGBClassifier(**study.best_params, random_state=RANDOM_STATE, n_jobs=-1))
+])
+
+
+#Entrenamos el modelo y calculamos la eficacia del modelo 
+mejor_pipeline.fit(train_X,train_y)
+
+y_predOptimize=mejor_pipeline.predict(test_X)
+
+y_scoreOptimize=mejor_pipeline.predict_proba(test_X)[:,1]
+
+aucOptimize=roc_auc_score(test_y,y_scoreOptimize)
+
+accOptimize=accuracy_score(test_y,y_predOptimize)
+
+c_matrixOptimize=confusion_matrix(test_y,y_predOptimize)
+
+scores_opt = cross_val_score(
+    mejor_pipeline, train_X, train_y,
+    cv=5,
+    scoring="roc_auc",
+)
+
+reporte.append(
+    f"\n## XGBClassifier - Optimize\n\n"
+    f"- **CV Media (5 folds):** {scores_opt.mean():.4f} (+/- {scores_opt.std():.4f})\n"
+    f"- **Accuracy:** {accOptimize:.4f} ({accOptimize * 100:.2f}%)\n"
+    f"- **ROC-AUC:** {aucOptimize:.4f}\n\n"
+    f"**Matriz de confusión:**\n\n"
+    f"| Real \\ Predicho | 0 | 1 |\n"
+    f"| :---: | :---: | :---: |\n"
+    f"| **0** | {c_matrixOptimize[0, 0]} | {c_matrixOptimize[0, 1]} |\n"
+    f"| **1** | {c_matrixOptimize[1, 0]} | {c_matrixOptimize[1, 1]} |\n\n"
+    f"Cambios respecto al anterior: {CHANGES}\n"
+
+)
+print("Valor de ROC:AUC final del test: ",aucOptimize)
+print("Valor de Accuracy final del test: ",accOptimize)
+print("Matriz de confusion final del test: ",c_matrixOptimize)
 
 texto = "\n".join(reporte).lstrip("\n")
 ruta_reporte.write_text(texto,encoding="utf-8")
