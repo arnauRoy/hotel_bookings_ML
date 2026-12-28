@@ -11,14 +11,24 @@ from sklearn.model_selection import cross_val_score
 from sklearn.metrics import accuracy_score, confusion_matrix
 from sklearn.metrics import roc_auc_score
 from pathlib import Path
+from xgboost import XGBClassifier
 
 URL="data/raw/hotel_bookings.csv"
-VERSION=1
+VERSION=2
+#Random forest and XGBClassifier
 RANDOM_STATE=42
+N_ESTIMATORS=200
+MAX_DEPTH=8
+CHANGES="Uso de scale_pos_weight en XGBoost"
+
 ruta_reporte=Path(f"reports/report_v{VERSION}.md")
 ruta_reporte.parent.mkdir(parents=True, exist_ok=True)
 
 df=pd.read_csv(URL)
+
+#Transformamos la columna objetivo es numerico para XGBoost
+df["is_canceled"] = df["is_canceled"].str.strip().str.lower().map(
+    {"no": 0, "yes": 1})
 
 print("-----------Informacion del dataset-----------")
 print("Forma: ",df.shape)
@@ -78,9 +88,15 @@ pre_procesado=ColumnTransformer([
     ("cat",pipe_categorico,cols_categoricas)
 ])
 
+
+scale_pos_weight=(train_y==0).sum() / (train_y==1).sum()
+
+print(f"Ratio de desbalanceo: {scale_pos_weight}\n")
+
 modelos={
     "Regresion_Logistica": LogisticRegression(random_state=RANDOM_STATE, class_weight="balanced", max_iter=1000),
-    "Random_Forest":RandomForestClassifier(n_estimators=100,random_state=RANDOM_STATE,max_depth=8, n_jobs=-1,class_weight="balanced")
+    "Random_Forest":RandomForestClassifier(n_estimators=N_ESTIMATORS,random_state=RANDOM_STATE,max_depth=MAX_DEPTH, n_jobs=-1,class_weight="balanced"),
+    "XGBoost":XGBClassifier(n_estimators=N_ESTIMATORS,learning_rate=0.1,max_depth=MAX_DEPTH, random_state=RANDOM_STATE, scale_pos_weight=scale_pos_weight)
 }
 
 reporte=[]
@@ -118,8 +134,11 @@ for nombre,algoritmo in modelos.items():
         f"| Real \\ Predicho | 0 | 1 |\n"
         f"| :---: | :---: | :---: |\n"
         f"| **0** | {c_matrix[0, 0]} | {c_matrix[0, 1]} |\n"
-        f"| **1** | {c_matrix[1, 0]} | {c_matrix[1, 1]} |\n"
+        f"| **1** | {c_matrix[1, 0]} | {c_matrix[1, 1]} |\n\n"
+        f"Cambios respecto al anterior: {CHANGES}\n"
     )
 
 texto = "\n".join(reporte).lstrip("\n")
 ruta_reporte.write_text(texto,encoding="utf-8")
+
+print("----------Entrenamiento finalizado----------")
