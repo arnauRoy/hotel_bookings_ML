@@ -13,6 +13,7 @@ from sklearn.metrics import roc_auc_score
 from pathlib import Path
 import optuna
 from xgboost import XGBClassifier
+import joblib
 
 URL="data/raw/hotel_bookings.csv"
 VERSION=3
@@ -22,8 +23,14 @@ N_ESTIMATORS=200
 MAX_DEPTH=8
 CHANGES="Optimizacion de XGBClassifier con optuna"
 
+#Rutas para guardar archivos
+#Reporte
 ruta_reporte=Path(f"reports/report_v{VERSION}.md")
 ruta_reporte.parent.mkdir(parents=True, exist_ok=True)
+
+#Modelo 
+ruta_modelo = Path("models/hotel_model.joblib")
+ruta_modelo.parent.mkdir(parents=True, exist_ok=True)
 
 df=pd.read_csv(URL)
 
@@ -222,9 +229,13 @@ reporte.append(
 )
 print("Valor de ROC:AUC final del test: ",aucOptimize)
 print("Valor de Accuracy final del test: ",accOptimize)
-print("Matriz de confusion final del test: ",c_matrixOptimize)
+print("Matriz de confusion final del test: \n",c_matrixOptimize)
 
 texto = "\n".join(reporte).lstrip("\n")
 ruta_reporte.write_text(texto,encoding="utf-8")
+
+#Guardamos el modelo con los parametros y version final
+joblib.dump(mejor_pipeline, ruta_modelo)
+joblib.dump((test_X, test_y), "data/processed/test_data.joblib")
 
 print("----------Entrenamiento finalizado----------")
